@@ -1,22 +1,28 @@
 #ifndef ISAM_FILE_H
 #define ISAM_FILE_H
-
+#define ISAM_BUFFERS_FOR_SORTING 50
 #include "bf.h"
 
-typedef ISAM_ErrorCode{
+typedef enum ISAM_ErrorCode{
     ISAM_OK,
     ISAM_ERROR,
     ISAM_EOF,
     ISAM_EOVAL
 } ISAM_ErrorCode;
 
-typedef struct isam_info{
-    
-};
+typedef struct ISAM_info{
+    char    type[5];    // "ISAM" + \0
+    int     attrlen;    // μήκος κλειδιού δε bytes
+    int     entriesPerBlock; // ζεύγη [key, blockid] ανα block
+    int     NumBlocks;  // αριθμός των block που έχουν entries
+    int     LastBlock;  // το id του τελευταίου block που έχει entries
+    int     isSorted;   //0 = οχι , 1 = ναι
+
+} ISAM_info;
 
 ISAM_ErrorCode ISAM_CreateIndex(
     const char *fileName, /* όνομα αρχείου δεδομένων */
-    const chat *attrName, /* όνομα domain που θα χρησιμοποιηθεί στο .isam index */
+    const char *attrName, /* όνομα domain που θα χρησιμοποιηθεί στο .isam index */
     const int attrLen /* 4 χαρακτήρες για id, 25 χαρακτήρες για firstname, 20 χαρακτήρες για lastname,
                          4 χαρακτήρες για postcode, και 20 χαρακτήρες για city. */
 );
@@ -37,8 +43,8 @@ ISAM_ErrorCode ISAM_CloseIndexFile(
 ISAM_ErrorCode ISAM_InsertEntry(
     int IndexFileDesc, /* αναγν. αριθμός ανοίγματος αρχείου index */
     void *entryValue, /* τιμή που εισαγάγεται στο αρχείο index */
-    void *entryBlockID,/* τιμή που περιγράφει το blocκID της σελιδας που η εγγραφή με το κλειδί 
-                          entryValue βρίσκεται στο αρχείο δεδομένων */
+    void *entryBlockID /* τιμή που περιγράφει το blocκID της σελιδας που η εγγραφή με το κλειδί 
+                           entryValue βρίσκεται στο αρχείο δεδομένων */
 );
 
 ISAM_ErrorCode ISAM_SortAscending(
@@ -49,7 +55,7 @@ ISAM_ErrorCode ISAM_GetNextEntry(
     int IndexFileDesc, /* αναγν. αριθμός ανοίγματος αρχείου index */
     void *value, /* τιμή του πεδίου-κλειδιού για σύγκριση */
     int operation, /* αριθμ.τιμή τελεστή για index read */
-    int *retBlοkID /* επιστρέφει το blockID της σελίδας δεδομένων που περιέχει εγγραφή με κλειδί value */
+    int *retBlockID /* επιστρέφει το blockID της σελίδας δεδομένων που περιέχει εγγραφή με κλειδί value */
 );
 
 void ISAM_PrintError(
