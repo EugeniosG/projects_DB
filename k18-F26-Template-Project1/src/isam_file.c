@@ -30,6 +30,15 @@ static char open_name[BF_MAX_OPEN_FILES][256]; // όνομα κάθε ανοιχ
 static int it_active[BF_MAX_OPEN_FILES]; // 1 αν τρέχει αναζήτηση
 int Error_Code = ISAM_OK; // κωδικός του τελευταίου σφάλματος
 
+//βοηθητικη συναρτηση που κανονικοποιει το κλειδι σε σταθερο μηκος, ωστε οι συγκρισεις να ειναι σωστες
+static void make_key(const ISAM_info *info, char *dst, const void *src) {
+  if (info->attrlen == INT_SZ)
+    memcpy(dst, src, INT_SZ);
+  else {
+    memset(dst, 0, info->attrlen);
+    strncpy(dst, (const char *)src, info->attrlen);
+  }
+}
 ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, const int attrLen){
     if(fileName == NULL || attrName == NULL || attrLen <= 0 || attrLen > 25){
         Error_Code = ISAM_ERROR;
@@ -146,7 +155,52 @@ ISAM_ErrorCode ISAM_CloseIndexFile(int IndexFileDesc){
 }
 
 ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entryBlockID){
-    return 1;
+    if(!(fd >= 0 && fd < BF_MAX_OPEN_FILES && meta_block[fd] != NULL)){
+        return ISAM_ERROR;
+    }
+
+    ISAM_info *info = meta_info[IndexFileDesc];
+    if(info->isSorted){
+        return ISAM_ERROR;
+    }
+
+    BF_Block *block;
+    BF_Block_Init(&block);
+    int needNew = 1;
+
+    if(info->LastBlock != 0){
+        CALL_BF(BF_GetBlock(IndexFileDesc, info->LastBlock, block));
+        if(get_count(BF_Block_GetData(bock)) < info->entriesPerBlock){
+            needNew = 0;
+        }
+        else{
+            CALL_BF(BF_UnpinBlock(block));
+        }
+    }
+    if(neednew){
+        int n;
+        CALL_BF(BF_AllocateBlock(IndexFileDesc, block));
+        CALL_BF(BF_GetBlockCounter(IndexFileDesc, &n));
+
+        memset(BF_Block_GetData(block), 0, BF_BLOCK_SIZE);
+        info->LastBlock = n - 1;
+        info->NumBlocks++;
+    }
+
+    char *data = BF_Block_GetData(block);
+    int c; 
+    memcpy(&c, data, INT_SZ); 
+    int count = c;
+    char *e = data + INT_SZ + count * (info->attrlen + INT_SZ);
+    make_key(info, e, entryValue);
+    memcpy(e + info->attrLen, entryBlockID, INT_SZ);
+    set_count(data, cnt + 1);
+
+    BF_Block_SetDirty(block);
+    BF_Block_SetDirty(meta_block[IndexFileDesc]);
+    CALL_BF(BF_UnpinBlock(block));
+    BF_Block_Destroy(&block);
+    return ISAM_OK;
 }
 
 ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
