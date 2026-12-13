@@ -3,6 +3,10 @@
 #define ISAM_BUFFERS_FOR_SORTING 50
 #include "bf.h"
 
+#define ISAM_OP_EQUAL   1
+#define ISAM_OP_LESS_THAN   2
+#define ISAM_OP_GREATER_THAN    3
+
 typedef enum ISAM_ErrorCode{
     ISAM_OK,
     ISAM_ERROR,
