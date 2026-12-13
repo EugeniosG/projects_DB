@@ -10,8 +10,8 @@
 typedef enum ISAM_ErrorCode{
     ISAM_OK,
     ISAM_ERROR,
-    ISAM_EOF,
-    ISAM_EOVAL
+    ISAM_EOVAL,
+    ISAM_EOF
 } ISAM_ErrorCode;
 
 typedef struct ISAM_info{
@@ -21,6 +21,9 @@ typedef struct ISAM_info{
     int     NumBlocks;  // αριθμός των block που έχουν entries
     int     LastBlock;  // το id του τελευταίου block που έχει entries
     int     isSorted;   //0 = οχι , 1 = ναι
+    int     entries_in_last_block; // πόσα ζεύγη έχει το τελευταίο block
+    int     iter_block; // επόμενο block που θα διαβάσει ο iterator
+    int     iter_slot;  // επόμενη θέση μέσα στο block
 
 } ISAM_info;
 
