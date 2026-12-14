@@ -1,0 +1,113 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "bf.h"
+#include "hp_file.h"
+#include "isam_file.h"
+#include "record.h"
+
+/* Τα αρχεία βάσης δημιουργούνται στον κατάλογο DBs/ του project */
+#define DB_DIR "DBs/"
+
+/*
+ * O driver της ασκησης 2.
+ *
+ * Δημιουργία αρχείου δεδομένων και index ISAM στο πεδίο -d
+ * (0 id, 1 firstname, 2 lastname, 3 postcode, 4 city):
+ *
+ *     ./bin/myisam -i inputfile.txt -r customers -d 0
+ *
+ * Αναζήτηση με ISAM (-o 1 EQUAL, 2 LESS THAN, 3 GREATER THAN,
+ * -y μόνο το πλήθος των εγγραφών):
+ *
+ *     ./bin/myisam -r customers -x customers-id.isam -o 1 -v 34
+ *
+ * Χωρίς -x η αναζήτηση γίνεται σειριακά στο αρχείο δεδομένων.
+ * Κάθε γραμμή του αρχείου εισόδου είναι μία εγγραφή με κόμματα:
+ *
+ *     64,Giannis,Georgiou,10551,Athens απο input_100.txt
+ */
+
+int main(int argc, char *argv[]) {
+  char *input = NULL; // -i αρχείο εισόδου
+  char *rel = NULL; // -r όνομα αρχείου δεδομένων
+  char *xname = NULL; // -x αρχείο index
+  char *value = NULL; // -v τιμή αναζήτησης
+  int domain = 0; // -d πεδίο, default 0 = id
+  int op = 1; // -o τελεστής, default 1 = EQUAL
+  int only_count = 0; // -y μόνο το πλήθος
+
+  for (int i = 1; i < argc; i++) { // διαβάζει τις σημαίες με όποια σειρά
+    if (strcmp(argv[i], "-i") == 0 && i + 1 < argc)
+      input = argv[++i];
+    else if (strcmp(argv[i], "-r") == 0 && i + 1 < argc)
+      rel = argv[++i];
+    else if (strcmp(argv[i], "-d") == 0 && i + 1 < argc)
+      domain = atoi(argv[++i]);
+    else if (strcmp(argv[i], "-x") == 0 && i + 1 < argc)
+      xname = argv[++i];
+    else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc)
+      op = atoi(argv[++i]);
+    else if (strcmp(argv[i], "-v") == 0 && i + 1 < argc)
+      value = argv[++i];
+    else if (strcmp(argv[i], "-y") == 0)
+      only_count = 1;
+    else
+      return EXIT_FAILURE;
+  }
+
+  if (rel == NULL || domain < 0 || domain > 4 || op < 1 || op > 3) // -r πάντα, -d 0..4, -o 1..3
+    return EXIT_FAILURE;
+
+  char *attr_name[5] = {"id", "firstname", "lastname", "postcode", "city"}; // σειρά του -d
+  int attr_len[5] = {4, 25, 20, 4, 20}; //μήκη από την εκφώνηση
+
+  char datafile[256];
+  sprintf(datafile, "%s%s", DB_DIR, rel); //π.χ. DBs/customers
+
+  BF_Init(LRU); // ξεκινάει BF με αντικατάσταση LRU
+
+  if (input != NULL) { // -i: δημιουργία data file και index
+    char indexfile[300]; //-Wformat-overflow λόγω του -firstname.isam 
+    sprintf(indexfile, "%s-%s.isam", datafile, attr_name[domain]); // π.χ DBs/customers-id.isam
+
+  remove(datafile);
+    remove(indexfile);
+    FILE *in = fopen(input, "r"); //ανοίγει το αρχείο γαι read
+    if (in == NULL)
+      return EXIT_FAILURE;
+
+    int fd, ifd; // fd του heap file και του index
+    if (HP_CreateFile(datafile) != HP_OK)
+      return EXIT_FAILURE;
+    HP_OpenFile(datafile, &fd); //open heap file κ πάρε fd
+
+    if (ISAM_CreateIndex(datafile, attr_name[domain], attr_len[domain]) != ISAM_OK) {
+      ISAM_PrintError("ISAM_CreateIndex");
+      return EXIT_FAILURE;
+    }
+    ISAM_OpenIndexFile(indexfile, &ifd);
+
+    Record r;
+    void *key[5] = {&r.id, r.firstname, r.lastname, &r.postcode, r.city}; // πεδία του r με τη σειρά του -d
+
+    while (fscanf(in, "%d,%24[^,],%19[^,],%d,%19[^\n]", //id,firstname,lastname,postcode,city
+                  &r.id, r.firstname, r.lastname, &r.postcode, r.city) == 5) { //οσο βγάζει 5 υπάρχει εγγραφή
+      HP_InsertEntry(fd, r); // insert στο heap file
+      int bid;
+      BF_GetBlockCounter(fd, &bid);
+      bid = bid - 1; // η εγγραφή μπήκε στο τελευταίο block του heap
+      ISAM_InsertEntry(ifd, key[domain], &bid); //<key, blockID> στο index
+    }
+
+    ISAM_SortAscending(ifd); // ταξινόμηση και 2ο επίπεδο μετά τις εισαγωγές
+
+    fclose(in);
+    ISAM_CloseIndexFile(ifd);
+    HP_CloseFile(fd); // unpin block 0
+  }
+
+  ISAM_Close();
+  BF_Close(); //κλείνει την BF γραφει στο δίσκο οιτ εκρεμμεί  return EXIT_SUCCESS;
+}
