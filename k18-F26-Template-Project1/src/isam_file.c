@@ -10,7 +10,7 @@
 #if ISAM_BUFFERS_FOR_SORTING < 3
 #error "ISAM buffer for shorting must be >=3"
 #endif
-#define INT_SZ sizeof(int)
+#define INT_SZ ((int)sizeof(int))
 
 /* Βοηθητικό macro: καλεί μια συνάρτηση του επιπέδου BF και, σε περίπτωση
    σφάλματος, εκτυπώνει την περιγραφή του και επιστρέφει HP_ERROR */
@@ -42,6 +42,11 @@ static void make_key(const ISAM_info *info, char *dst, const void *src) {
     memset(dst, 0, info->attrlen);
     strncpy(dst, (const char *)src, info->attrlen);
   }
+}
+
+//βοηθητικη συναρτησ που χρησημοποιουν οι vent, merge_pass και build_level2
+static char *entry_at(char *data, const ISAM_info *info, int i){
+    return data + INT_SZ + i * (info->attrlen + INT_SZ);
 }
 
 //διαβάζει πόσα entries έχει το block (πρώτα 4 bytes)
@@ -237,8 +242,8 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
 //------------βπηθιτικες συναρτησεις για την υλοποιηση της ISAM_SortAscending---------------------
 
 //η συναρτηση επιστρεφει τον δεικτη στο i-οστο entry
-static char *vent(const ISAM_info *info, char **dp, int *i){
-    return entry_at(dp[i / info->entriesPerBlock], info, i % info->entriesPerBlock)
+static char *vent(const ISAM_info *info, char **dp, int i){
+    return entry_at(dp[i / info->entriesPerBlock], info, i % info->entriesPerBlock);
 }
 
 //ανταλλασει δυο entries μεταξυ τους χρησημοποιωντας ενα προσωρινο buffer
@@ -271,12 +276,12 @@ static void sift_down(const ISAM_info *info, char **dp, int root, int n){
 }
 
 static void heap_sort(const ISAM_info *info, char **dp, int n){
-    for(int i = n/2 - 1 ; i >= 0 ; i--;){
-        shift_down(info, dp, i, n);
+    for(int i = n/2 - 1 ; i >= 0 ; i--){
+        sift_down(info, dp, i, n);
     }
     for(int end = n - 1 ; end > 0 ; end--){
         swap_entries(info, vent(info, dp, 0), vent(info, dp, end));
-        shift_down(info, dp, 0, end);
+        sift_down(info, dp, 0, end);
     }
 }
 
@@ -291,16 +296,16 @@ static ISAM_ErrorCode form_runs(const ISAM_info *info, int fd){
     }
 
     for(int start = 1 ; start <= N ; start += M){
-        int nb = (N - start + 1 < M) ? (n - start + 1) : M;
+        int nb = (N - start + 1 < M) ? (N - start + 1) : M;
         int total = 0;
         for(int j = 0 ; j < nb ; j++){
-            CALL_BF(BF_GetData(sb[j]));
+            CALL_BF(BF_GetBlock(fd, start + j, sb[j]));
             dp[j] = BF_Block_GetData(sb[j]);
             total += get_count(dp[j]);
         }
         heap_sort(info, dp, total);
         for(int j = 0 ; j < nb ; j++){
-            BF_Block_SetDirty(sb[j])
+            BF_Block_SetDirty(sb[j]);
             CALL_BF(BF_UnpinBlock(sb[j]));
         }
     }
@@ -409,7 +414,7 @@ static ISAM_ErrorCode copy_blocks(int srcfd, int dstfd, int N){
     BF_Block_Init(&d);
     for(int b = 1 ; b <= N ; b++){
         CALL_BF(BF_GetBlock(srcfd, b, s));
-        CALL_BF(BF_GetBlock(srcfd, b, d));
+        CALL_BF(BF_GetBlock(dstfd, b, d));
         memcpy(BF_Block_GetData(d), BF_Block_GetData(s), BF_BLOCK_SIZE);
         BF_Block_SetDirty(d);
         CALL_BF(BF_UnpinBlock(s));
@@ -417,7 +422,7 @@ static ISAM_ErrorCode copy_blocks(int srcfd, int dstfd, int N){
     }
     BF_Block_Destroy(&s);
     BF_Block_Destroy(&d);
-    return ISAM_OK
+    return ISAM_OK;
 }
 
 static ISAM_ErrorCode build_level2(const ISAM_info *info, int fd){
@@ -484,7 +489,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
         if(N > M){
             char tmpName[300];
             int tfd;
-            snprintf(tmpName, sizeof(tmpName, "%s.tmp", open_name[fd]))
+            snprintf(tmpName, sizeof(tmpName), "%s.tmp", open_name[fd]);
             remove(tmpName);
             CALL_BF(BF_CreateFile(tmpName));
             CALL_BF(BF_OpenFile(tmpName, &tfd));
@@ -493,16 +498,16 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
             BF_Block_Init(&b);
             for(int i = 0 ; i <= N ; i++){
                 CALL_BF(BF_AllocateBlock(tfd, b));
-                memset(BF_Block_GetData(b));
-                BF_Blocks_SetDirty(b);
-                CALL_BF(BF_UnpinBlocks(b));
+                memset(BF_Block_GetData(b), 0, BF_BLOCK_SIZE);
+                BF_Block_SetDirty(b);
+                CALL_BF(BF_UnpinBlock(b));
             }
             BF_Block_Destroy(&b);
 
             int src = fd;
             int dst = tfd;
-            for(int R = M ; R < M ; R *= K){
-                r = merge_pass(info, src, dst, N, M);
+            for(int R = M ; R < N ; R *= K){
+                r = merge_pass(info, src, dst, N, R);
                 if(r != ISAM_OK){
                     return r;
                 }
@@ -511,7 +516,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
                 dst = t;
             }
             if(src != fd){
-                r = copy_blocks(src, fd, N)
+                r = copy_blocks(src, fd, N);
                 if(r != ISAM_OK){
                     return r;
                 }
@@ -525,25 +530,14 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
     if(r != ISAM_OK){
         return r;
     }
-    info->isSprted = 1;
+    info->isSorted = 1;
     it_active[fd] = 0;
     BF_Block_SetDirty(meta_block[fd]);
     return ISAM_OK;
 }
 
-ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, int *retBlockID){
-    int fd = IndexFileDesc;
-    if(!(fd >= 0 && fd < BF_MAX_OPEN_FILES && meta_block[fd] != NULL)){
-        Error_Code = ISAM_ERROR;
-        return ISAM_ERROR;
-    }
-    if(value == NULL || retBlockID == NULL || operation < 1 || operation > 3){ // operation 1, 2, 3
-        Error_Code = ISAM_ERROR;
-        return ISAM_ERROR;
-    }
 
-    ISAM_info *info = meta_info[fd];
-    cISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, int *retBlockID){
+ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, int *retBlockID){
     int fd = IndexFileDesc;
     if(!(fd >= 0 && fd < BF_MAX_OPEN_FILES && meta_block[fd] != NULL)){
         Error_Code = ISAM_ERROR;
@@ -565,6 +559,32 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
         memcpy(it_value[fd], key, info->attrlen);
         it_last_bid[fd] = -1; // κανένα block
         it_active[fd] = 1;
+
+        // ταξινομημένο: το 2ο επίπεδο δίνει το block εκκίνησης
+        if(info->isSorted && operation != 2 && info->NumBlocks > 0){
+            int first2 = info->NumBlocks + 1;
+            int num2 = (info->NumBlocks + info->entriesPerBlock - 1) / info->entriesPerBlock;
+            int start = 1, done = 0;
+            BF_Block *l2;
+            BF_Block_Init(&l2);
+            for(int lb = first2; lb < first2 + num2 && !done; lb++){
+                CALL_BF(BF_GetBlock(fd, lb, l2));
+                char *d = BF_Block_GetData(l2);
+                int cnt = get_count(d);
+                for(int i = 0; i < cnt; i++){
+                    char *ent = entry_at(d, info, i);
+                    if(compare_keys(ent, key, info->attrlen) < 0)
+                        memcpy(&start, ent + info->attrlen, INT_SZ);
+                    else{
+                        done = 1;
+                        break;
+                    }
+                }
+                CALL_BF(BF_UnpinBlock(l2));
+            }
+            BF_Block_Destroy(&l2);
+            info->iter_block = start;
+        }
     }
 
     int entry_size = info->attrlen + INT_SZ; // key + blockID
@@ -581,6 +601,16 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
             info->iter_slot++; //ο iterator προχωρά στο επόμενο slot
 
             int cmp = compare_keys(e, key, info->attrlen);
+
+            // ταξινομημένο: πέρασε το εύρος, δεν υπάρχουν άλλα
+            if(info->isSorted && ((operation == 1 && cmp > 0) || (operation == 2 && cmp >= 0))){
+                CALL_BF(BF_UnpinBlock(block));
+                BF_Block_Destroy(&block);
+                it_active[fd] = 0;
+                Error_Code = ISAM_EOVAL;
+                return ISAM_EOVAL;
+            }
+
             if((operation == 1 && cmp == 0) || // equal
                (operation == 2 && cmp < 0) || // less than
                (operation == 3 && cmp > 0)){ // greater than
