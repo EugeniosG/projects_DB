@@ -130,7 +130,7 @@ int main(int argc, char *argv[]) {
     ISAM_CloseIndexFile(ifd);
     HP_CloseFile(fd); // unpin block 0
   }
-  
+
   if (value != NULL) { // -v: αναζήτηση
     int fd;
     int count = 0; // πλήθος εγγραφών που ικανοποιούν τη συνθήκη
@@ -152,9 +152,48 @@ int main(int argc, char *argv[]) {
           }
         }
       }
-    }
+    } 
+    
+    else { // -x: αναζήτηση με το index
+      char indexfile[300];
+      sprintf(indexfile, "%s%s", DB_DIR, xname); // π.χ. DBs/customers-id.isam
+      for (int d = 0; d < 5; d++) { // το πεδίο βγαίνει από το όνομα του index
+        char suffix[32];
+        sprintf(suffix, "-%s.isam", attr_name[d]);
+        if (strstr(xname, suffix) != NULL)
+          domain = d;
+      }
 
-    // βήμα 4γ εδώ (αναζήτηση με -x)
+      int ifd;
+      if (ISAM_OpenIndexFile(indexfile, &ifd) != ISAM_OK) {
+        ISAM_PrintError("ISAM_OpenIndexFile");
+        return EXIT_FAILURE;
+      }
+
+      int v = atoi(value);
+      void *key = (domain == 0 || domain == 3) ? (void *)&v : (void *)value; // int ή string, όπως στο index
+
+      int nblocks;
+      BF_GetBlockCounter(fd, &nblocks);
+      char *seen = calloc(nblocks, 1); // 1 αν το block του heap διαβάστηκε ήδη
+
+      int bid;
+      while (ISAM_GetNextEntry(ifd, key, op, &bid) == ISAM_OK) {
+        if (seen[bid]) // στα < και > το ίδιο block μπορεί να ξαναέρθει
+          continue;
+        seen[bid] = 1;
+        io++;
+        for (int pos = 0; HP_GetEntry(fd, bid, pos, &r) == HP_OK; pos++) {
+          if (match(&r, domain, op, value)) {
+            count++;
+            if (!only_count)
+              printRecord(r);
+          }
+        }
+      }
+      free(seen);
+      ISAM_CloseIndexFile(ifd);
+    }
 
     if (only_count)
       printf("%d\n", count); // -y: μόνο το πλήθος
@@ -163,5 +202,6 @@ int main(int argc, char *argv[]) {
   }
 
   ISAM_Close();
-  BF_Close(); //κλείνει την BF γραφει στο δίσκο οιτ εκρεμμεί  return EXIT_SUCCESS;
+  BF_Close(); //κλείνει την BF γραφει στο δίσκο οιτ εκρεμμεί  
+  return EXIT_SUCCESS;
 }
