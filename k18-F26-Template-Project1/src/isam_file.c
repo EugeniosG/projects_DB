@@ -234,6 +234,174 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
     return ISAM_OK;
 }
 
+//------------βπηθιτικες συναρτησεις για την υλοποιηση της ISAM_SortAscending---------------------
+
+//η συναρτηση επιστρεφει τον δεικτη στο i-οστο entry
+static char *vent(const ISAM_info *info, char **dp, int *i){
+    return entry_at(dp[i / info->entriesPerBlock], info, i % info->entriesPerBlock)
+}
+
+//ανταλλασει δυο entries μεταξυ τους χρησημοποιωντας ενα προσωρινο buffer
+static void swap_entries(const ISAM_info *info, char *a, char *b){
+    char t[64];
+    int sz = info->attrlen + INT_SZ;
+    memcpy(t, a, sz);
+    memcpy(a, b, sz);
+    memcpy(b, t, sz);
+}
+
+// η συναρτηση αυτη βαζει το root στην σωστη θεση συγκρινοντας το root με τα παιδια του
+static void sift_down(const ISAM_info *info, char **dp, int root, int n){  
+    while(1){
+        int child = 2*root + 1;
+        if(child >= n){
+            break;
+        }
+        if(child + 1 < n && compare_keys(vent(info, dp, child), vent(info, dp, child + 1), info->attrlen) < 0){
+            child++;
+        }
+        if(compare_keys(vent(info, dp, root), vent(info, dp, child), info->attrlen) < 0){
+            swap_entries(info, vent(info, dp, root), vent(info, dp, child));
+            root = child;
+        }
+        else{
+            break;
+        }
+    }   
+}
+
+static void heap_sort(const ISAM_info *info, char **dp, int n){
+    for(int i = n/2 - 1 ; i >= 0 ; i--;){
+        shift_down(info, dp, i, n);
+    }
+    for(int end = n - 1 ; end > 0 ; end--){
+        swap_entries(info, vent(info, dp, 0), vent(info, dp, end));
+        shift_down(info, dp, 0, end);
+    }
+}
+
+static ISAM_ErrorCode form_runs(const ISAM_info *info, int fd){
+    const int M = ISAM_BUFFERS_FOR_SORTING;
+    const int N = info->NumBlocks;
+    BF_Block *sb[ISAM_BUFFERS_FOR_SORTING]; //πινακας απο δεικτες σε δομες BF_Block
+    char *dp[ISAM_BUFFERS_FOR_SORTING];     //πινακας απο δεικτες στα δεδομενα των pinned blocks
+
+    for(int i = 0 ; i < M ; i++){
+        BF_Block_Init(&sb[i]);
+    }
+
+    for(int start = 1 ; start <= N ; start += M){
+        int nb = (N - start + 1 < M) ? (n - start + 1) : M;
+        int total = 0;
+        for(int j = 0 ; j < nb ; j++){
+            CALL_BF(BF_GetData(sb[j]));
+            dp[j] = BF_Block_GetData(sb[j]);
+            total += get_count(dp[j]);
+        }
+        heap_sort(info, dp, total);
+        for(int j = 0 ; j < nb ; j++){
+            BF_Block_SetDirty(sb[j])
+            CALL_BF(BF_UnpinBlock(sb[j]));
+        }
+    }
+    for(int i = 0 ; i < M ; i++){
+        BF_Block_Destroy(&sb[i]);
+    }
+    return ISAM_OK;
+}
+
+//η συναρτηση αυτη συνγωνευει ομαδες απο ηδη ταξινομιμένα runs σε λιγοτερα αλλα μεγαλυτερα ταξινομιμενο runs
+static ISAM_ErrorCode merge_pass(const ISAM_info *info, int srcfd, int dstfd, int N, int R){
+    const int K = ISAM_BUFFERS_FOR_SORTING - 1;
+    const int epb = info->entriesPerBlock;
+    const int esz = info->attrlen + INT_SZ;
+
+    BF_Block *inb[ISAM_BUFFERS_FOR_SORTING];
+    char *dat[ISAM_BUFFERS_FOR_SORTING];
+    int cur[ISAM_BUFFERS_FOR_SORTING], rend[ISAM_BUFFERS_FOR_SORTING];
+    int pos[ISAM_BUFFERS_FOR_SORTING], cnt[ISAM_BUFFERS_FOR_SORTING];
+    BF_Block *outb;
+
+    for(int j = 0; j < K; j++)
+        BF_Block_Init(&inb[j]);
+    BF_Block_Init(&outb);
+
+    for(int g = 1; g <= N; g += K * R){
+        int k = 0;
+        for(int j = 0; j < K; j++){
+            int rs = g + j * R;
+            if(rs > N)
+                break;
+            int re = rs + R - 1;
+            if(re > N)
+                re = N;
+            CALL_BF(BF_GetBlock(srcfd, rs, inb[j]));
+            dat[j] = BF_Block_GetData(inb[j]);
+            cnt[j] = get_count(dat[j]);
+            pos[j] = 0;
+            cur[j] = rs;
+            rend[j] = re;
+            k++;
+        }
+
+        int active = k, nextOut = g, outCnt = 0, outPinned = 0;
+        char *outData = NULL;
+
+        while(active > 0){
+            int best = -1;
+            for(int j = 0; j < k; j++){
+                if(cur[j] == -1)
+                    continue;
+                if(best == -1 ||
+                   compare_keys(entry_at(dat[j], info, pos[j]), entry_at(dat[best], info, pos[best]), info->attrlen) < 0)
+                    best = j;
+            }
+
+            if(!outPinned){
+                CALL_BF(BF_GetBlock(dstfd, nextOut, outb));
+                outData = BF_Block_GetData(outb);
+                outCnt = 0;
+                outPinned = 1;
+            }
+            memcpy(entry_at(outData, info, outCnt), entry_at(dat[best], info, pos[best]), esz);
+            outCnt++;
+            if(outCnt == epb){
+                set_count(outData, outCnt);
+                BF_Block_SetDirty(outb);
+                CALL_BF(BF_UnpinBlock(outb));
+                outPinned = 0;
+                nextOut++;
+            }
+
+            pos[best]++;
+            if(pos[best] == cnt[best]){
+                CALL_BF(BF_UnpinBlock(inb[best]));
+                cur[best]++;
+                if(cur[best] > rend[best]){
+                    cur[best] = -1;
+                    active--;
+                }
+                else{
+                    CALL_BF(BF_GetBlock(srcfd, cur[best], inb[best]));
+                    dat[best] = BF_Block_GetData(inb[best]);
+                    cnt[best] = get_count(dat[best]);
+                    pos[best] = 0;
+                }
+            }
+        }
+        if(outPinned){
+            set_count(outData, outCnt);
+            BF_Block_SetDirty(outb);
+            CALL_BF(BF_UnpinBlock(outb));
+        }
+    }
+
+    for(int j = 0; j < K; j++)
+        BF_Block_Destroy(&inb[j]);
+    BF_Block_Destroy(&outb);
+    return ISAM_OK;
+}
+
 ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
     return 1;
 }
