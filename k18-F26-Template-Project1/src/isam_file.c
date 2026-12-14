@@ -276,16 +276,18 @@ static void sift_down(const ISAM_info *info, char **dp, int root, int n){
     }   
 }
 
+//ταξινομει n entries μεσα στα pinned blocks (heap sort, χωρις βοηθητικο πινακα)
 static void heap_sort(const ISAM_info *info, char **dp, int n){
-    for(int i = n/2 - 1 ; i >= 0 ; i--){
+    for(int i = n/2 - 1 ; i >= 0 ; i--){ // φτιάχνει το heap
         sift_down(info, dp, i, n);
     }
     for(int end = n - 1 ; end > 0 ; end--){
-        swap_entries(info, vent(info, dp, 0), vent(info, dp, end));
+        swap_entries(info, vent(info, dp, 0), vent(info, dp, end)); // το μεγαλύτερο στο τέλος κάθε φορά
         sift_down(info, dp, 0, end);
     }
 }
 
+//pass 0 του external sort: ταξινομει καθε ομαδα απο M blocks και τη γραφει στη θεση της (run)
 static ISAM_ErrorCode form_runs(const ISAM_info *info, int fd){
     const int M = ISAM_BUFFERS_FOR_SORTING;
     const int N = info->NumBlocks;
@@ -296,16 +298,16 @@ static ISAM_ErrorCode form_runs(const ISAM_info *info, int fd){
         BF_Block_Init(&sb[i]);
     }
 
-    for(int start = 1 ; start <= N ; start += M){
-        int nb = (N - start + 1 < M) ? (N - start + 1) : M;
-        int total = 0;
-        for(int j = 0 ; j < nb ; j++){
+    for(int start = 1 ; start <= N ; start += M){ // ένα run κάθε M blocks
+        int nb = (N - start + 1 < M) ? (N - start + 1) : M; // το τελευταίο run μπορεί να είναι μικρότερο
+        int total = 0; // πόσα entries έχει το run
+        for(int j = 0 ; j < nb ; j++){ // pin όλα τα blocks του run
             CALL_BF(BF_GetBlock(fd, start + j, sb[j]));
             dp[j] = BF_Block_GetData(sb[j]);
             total += get_count(dp[j]);
         }
-        heap_sort(info, dp, total);
-        for(int j = 0 ; j < nb ; j++){
+        heap_sort(info, dp, total); // ταξινόμηση μέσα στα pinned blocks
+        for(int j = 0 ; j < nb ; j++){ // πίσω στη θέση τους
             BF_Block_SetDirty(sb[j]);
             CALL_BF(BF_UnpinBlock(sb[j]));
         }
@@ -318,7 +320,7 @@ static ISAM_ErrorCode form_runs(const ISAM_info *info, int fd){
 
 //η συναρτηση αυτη συνγωνευει ομαδες απο ηδη ταξινομιμένα runs σε λιγοτερα αλλα μεγαλυτερα ταξινομιμενο runs
 static ISAM_ErrorCode merge_pass(const ISAM_info *info, int srcfd, int dstfd, int N, int R){
-    const int K = ISAM_BUFFERS_FOR_SORTING - 1;
+    const int K = ISAM_BUFFERS_FOR_SORTING - 1; // K είσοδοι + 1 έξοδος = M pinned
     const int epb = info->entriesPerBlock;
     const int esz = info->attrlen + INT_SZ;
 
@@ -332,9 +334,9 @@ static ISAM_ErrorCode merge_pass(const ISAM_info *info, int srcfd, int dstfd, in
         BF_Block_Init(&inb[j]);
     BF_Block_Init(&outb);
 
-    for(int g = 1; g <= N; g += K * R){
-        int k = 0;
-        for(int j = 0; j < K; j++){
+    for(int g = 1; g <= N; g += K * R){ // κάθε ομάδα K runs γίνεται ένα run
+        int k = 0; // πόσα runs έχει η ομάδα
+        for(int j = 0; j < K; j++){ // pin το πρώτο block κάθε run
             int rs = g + j * R;
             if(rs > N)
                 break;
@@ -353,8 +355,8 @@ static ISAM_ErrorCode merge_pass(const ISAM_info *info, int srcfd, int dstfd, in
         int active = k, nextOut = g, outCnt = 0, outPinned = 0;
         char *outData = NULL;
 
-        while(active > 0){
-            int best = -1;
+        while(active > 0){ // όσο υπάρχουν runs με entries
+            int best = -1; // το run με το μικρότερο τρέχον entry
             for(int j = 0; j < k; j++){
                 if(cur[j] == -1)
                     continue;
@@ -363,7 +365,7 @@ static ISAM_ErrorCode merge_pass(const ISAM_info *info, int srcfd, int dstfd, in
                     best = j;
             }
 
-            if(!outPinned){
+            if(!outPinned){ // νέο block εξόδου
                 CALL_BF(BF_GetBlock(dstfd, nextOut, outb));
                 outData = BF_Block_GetData(outb);
                 outCnt = 0;
@@ -371,7 +373,7 @@ static ISAM_ErrorCode merge_pass(const ISAM_info *info, int srcfd, int dstfd, in
             }
             memcpy(entry_at(outData, info, outCnt), entry_at(dat[best], info, pos[best]), esz);
             outCnt++;
-            if(outCnt == epb){
+            if(outCnt == epb){ // γέμισε, γράφεται
                 set_count(outData, outCnt);
                 BF_Block_SetDirty(outb);
                 CALL_BF(BF_UnpinBlock(outb));
@@ -380,14 +382,14 @@ static ISAM_ErrorCode merge_pass(const ISAM_info *info, int srcfd, int dstfd, in
             }
 
             pos[best]++;
-            if(pos[best] == cnt[best]){
+            if(pos[best] == cnt[best]){ // τέλος block εισόδου
                 CALL_BF(BF_UnpinBlock(inb[best]));
                 cur[best]++;
-                if(cur[best] > rend[best]){
+                if(cur[best] > rend[best]){ // τέλος του run
                     cur[best] = -1;
                     active--;
                 }
-                else{
+                else{ // επόμενο block του ίδιου run
                     CALL_BF(BF_GetBlock(srcfd, cur[best], inb[best]));
                     dat[best] = BF_Block_GetData(inb[best]);
                     cnt[best] = get_count(dat[best]);
@@ -395,7 +397,7 @@ static ISAM_ErrorCode merge_pass(const ISAM_info *info, int srcfd, int dstfd, in
                 }
             }
         }
-        if(outPinned){
+        if(outPinned){ // το τελευταίο block εξόδου, μπορεί να μην είναι γεμάτο
             set_count(outData, outCnt);
             BF_Block_SetDirty(outb);
             CALL_BF(BF_UnpinBlock(outb));
@@ -426,6 +428,7 @@ static ISAM_ErrorCode copy_blocks(int srcfd, int dstfd, int N){
     return ISAM_OK;
 }
 
+//2ο επιπεδο: στο τελος του .isam, ενα ζευγος <πρωτο κλειδι, blockID> για καθε block του 1ου επιπεδου
 static ISAM_ErrorCode build_level2(const ISAM_info *info, int fd){
     const int N = info->NumBlocks;
     const int epb = info->entriesPerBlock;
@@ -436,7 +439,7 @@ static ISAM_ErrorCode build_level2(const ISAM_info *info, int fd){
     BF_Block_Init(&l1);
     BF_Block_Init(&l2);
     for(int b = 1; b <= N; b++){
-        if((b - 1) % epb == 0){
+        if((b - 1) % epb == 0){ // γέμισε το block του 2ου επιπέδου, νέο στο τέλος
             if(b > 1){
                 set_count(l2data, cnt);
                 BF_Block_SetDirty(l2);
@@ -449,8 +452,8 @@ static ISAM_ErrorCode build_level2(const ISAM_info *info, int fd){
         }
         CALL_BF(BF_GetBlock(fd, b, l1));
         char *e = entry_at(l2data, info, cnt);
-        memcpy(e, entry_at(BF_Block_GetData(l1), info, 0), info->attrlen);
-        memcpy(e + info->attrlen, &b, INT_SZ);
+        memcpy(e, entry_at(BF_Block_GetData(l1), info, 0), info->attrlen); // το πρώτο κλειδί του block b
+        memcpy(e + info->attrlen, &b, INT_SZ); // και το id του
         cnt++;
         CALL_BF(BF_UnpinBlock(l1));
     }
@@ -465,6 +468,7 @@ static ISAM_ErrorCode build_level2(const ISAM_info *info, int fd){
 }
 //-------------------τελος των βοηθητικων συναρτησεων-------------------
 
+//external sort του 1ου επιπεδου (runs + περασματα συγχωνευσης) και μετα δημιουργια του 2ου επιπεδου
 ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
     int fd = IndexFileDesc;
     if(!(fd >= 0 && fd < BF_MAX_OPEN_FILES && meta_block[fd] != NULL)){
@@ -472,7 +476,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
     }
 
     ISAM_info *info = meta_info[fd];
-    if(info->isSorted){
+    if(info->isSorted){ // ήδη ταξινομημένο, καμία αλλαγή
         return ISAM_OK;
     }
 
@@ -482,22 +486,22 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
     ISAM_ErrorCode r;
 
     if(N > 0){
-        r = form_runs(info, fd);
+        r = form_runs(info, fd); // pass 0
         if(r != ISAM_OK){
             return r;
         }
 
-        if(N > M){
+        if(N > M){ // πάνω από ένα run, χρειάζεται συγχώνευση
             char tmpName[300];
             int tfd;
-            snprintf(tmpName, sizeof(tmpName), "%s.tmp", open_name[fd]);
+            snprintf(tmpName, sizeof(tmpName), "%s.tmp", open_name[fd]); // προσωρινό αρχείο για τα runs
             remove(tmpName);
             CALL_BF(BF_CreateFile(tmpName));
             CALL_BF(BF_OpenFile(tmpName, &tfd));
             
             BF_Block *b;
             BF_Block_Init(&b);
-            for(int i = 0 ; i <= N ; i++){
+            for(int i = 0 ; i <= N ; i++){ // N+1 άδεια blocks, ίδιες θέσεις με το .isam
                 CALL_BF(BF_AllocateBlock(tfd, b));
                 memset(BF_Block_GetData(b), 0, BF_BLOCK_SIZE);
                 BF_Block_SetDirty(b);
@@ -507,16 +511,16 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
 
             int src = fd;
             int dst = tfd;
-            for(int R = M ; R < N ; R *= K){
+            for(int R = M ; R < N ; R *= K){ // κάθε πέρασμα: runs των R blocks γίνονται runs των R*K
                 r = merge_pass(info, src, dst, N, R);
                 if(r != ISAM_OK){
                     return r;
                 }
-                int t = src;
+                int t = src; // η έξοδος γίνεται είσοδος στο επόμενο πέρασμα
                 src = dst;
                 dst = t;
             }
-            if(src != fd){
+            if(src != fd){ // το αποτέλεσμα έμεινε στο .tmp
                 r = copy_blocks(src, fd, N);
                 if(r != ISAM_OK){
                     return r;
@@ -527,7 +531,7 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
         }
     }
 
-    r = build_level2(info, fd);
+    r = build_level2(info, fd); // 2ο επίπεδο
     if(r != ISAM_OK){
         return r;
     }
