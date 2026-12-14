@@ -10,6 +10,7 @@
 #if ISAM_BUFFERS_FOR_SORTING < 3
 #error "ISAM buffer for shorting must be >=3"
 #endif
+#define INT_SZ sizeof(int)
 
 /* Βοηθητικό macro: καλεί μια συνάρτηση του επιπέδου BF και, σε περίπτωση
    σφάλματος, εκτυπώνει την περιγραφή του και επιστρέφει HP_ERROR */
@@ -39,6 +40,18 @@ static void make_key(const ISAM_info *info, char *dst, const void *src) {
     strncpy(dst, (const char *)src, info->attrlen);
   }
 }
+
+//διαβάζει πόσα entries έχει το block (πρώτα 4 bytes)
+static int get_count(char *data){
+  int c;
+  memcpy(&c, data, INT_SZ);
+  return c;
+}
+//γράφει πόσα entries έχει το block (πρώτα 4 bytes)
+static void set_count(char *data, int c){
+  memcpy(data, &c, INT_SZ);
+}
+
 ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, const int attrLen){
     if(fileName == NULL || attrName == NULL || attrLen <= 0 || attrLen > 25){
         Error_Code = ISAM_ERROR;
@@ -63,7 +76,7 @@ ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, cons
     // Αρχικοποιώ όλα τα πεδία του ISAM_info
     memcpy(info->type, "ISAM", strlen("ISAM") + 1);
     info->attrlen = attrLen;
-    info->entriesPerBlock = (BF_BLOCK_SIZE / (attrLen + sizeof(int)));
+    info->entriesPerBlock = ((BF_BLOCK_SIZE - INT_SZ) / (attrLen + INT_SZ)); // 4 bytes header για το count
     info->NumBlocks = 0;
     info->LastBlock = 0;
     info->isSorted = 0; 
@@ -155,12 +168,15 @@ ISAM_ErrorCode ISAM_CloseIndexFile(int IndexFileDesc){
 }
 
 ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entryBlockID){
+    int fd = IndexFileDesc;
     if(!(fd >= 0 && fd < BF_MAX_OPEN_FILES && meta_block[fd] != NULL)){
+        Error_Code = ISAM_ERROR;
         return ISAM_ERROR;
     }
 
     ISAM_info *info = meta_info[IndexFileDesc];
     if(info->isSorted){
+        Error_Code = ISAM_ERROR;
         return ISAM_ERROR;
     }
 
@@ -170,14 +186,14 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
 
     if(info->LastBlock != 0){
         CALL_BF(BF_GetBlock(IndexFileDesc, info->LastBlock, block));
-        if(get_count(BF_Block_GetData(bock)) < info->entriesPerBlock){
+        if(get_count(BF_Block_GetData(block)) < info->entriesPerBlock){
             needNew = 0;
         }
         else{
             CALL_BF(BF_UnpinBlock(block));
         }
     }
-    if(neednew){
+    if(needNew){
         int n;
         CALL_BF(BF_AllocateBlock(IndexFileDesc, block));
         CALL_BF(BF_GetBlockCounter(IndexFileDesc, &n));
@@ -193,8 +209,8 @@ ISAM_ErrorCode ISAM_InsertEntry(int IndexFileDesc, void *entryValue, void *entry
     int count = c;
     char *e = data + INT_SZ + count * (info->attrlen + INT_SZ);
     make_key(info, e, entryValue);
-    memcpy(e + info->attrLen, entryBlockID, INT_SZ);
-    set_count(data, cnt + 1);
+    memcpy(e + info->attrlen, entryBlockID, INT_SZ);
+    set_count(data, count + 1);
 
     BF_Block_SetDirty(block);
     BF_Block_SetDirty(meta_block[IndexFileDesc]);
