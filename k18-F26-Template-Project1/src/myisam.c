@@ -130,6 +130,33 @@ int main(int argc, char *argv[]) {
     ISAM_CloseIndexFile(ifd);
     HP_CloseFile(fd); // unpin block 0
   }
+  
+  if (input == NULL && xname == NULL && value == NULL) { // χωρίς -i: index στο αρχείο δεδομένων που υπάρχει ήδη
+    char indexfile[300]; // 300 για να χωράει και το -firstname.isam
+    sprintf(indexfile, "%s-%s.isam", datafile, attr_name[domain]); // π.χ DBs/customers-city.isam
+    remove(indexfile);
+
+    int fd, ifd; // fd του heap file και του index
+    if (HP_OpenFile(datafile, &fd) != HP_OK)
+      return EXIT_FAILURE;
+    if (ISAM_CreateIndex(datafile, attr_name[domain], attr_len[domain]) != ISAM_OK) {
+      ISAM_PrintError("ISAM_CreateIndex");
+      return EXIT_FAILURE;
+    }
+    ISAM_OpenIndexFile(indexfile, &ifd);
+
+    Record r;
+    void *key[5] = {&r.id, r.firstname, r.lastname, &r.postcode, r.city}; // πεδία του r με τη σειρά του -d
+    int nblocks;
+    BF_GetBlockCounter(fd, &nblocks);
+    for (int b = 1; b < nblocks; b++) // το block 0 είναι τα metadata
+      for (int pos = 0; HP_GetEntry(fd, b, pos, &r) == HP_OK; pos++)
+        ISAM_InsertEntry(ifd, key[domain], &b); // <key, blockID> στο index
+
+    ISAM_SortAscending(ifd); // ταξινόμηση και 2ο επίπεδο μετά τις εισαγωγές
+    ISAM_CloseIndexFile(ifd);
+    HP_CloseFile(fd); // unpin block 0
+  }
 
   if (value != NULL) { // -v: αναζήτηση
     int fd;
