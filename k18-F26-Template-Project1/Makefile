@@ -84,3 +84,4 @@ clean:
 	rm -f $(TARGETS)
 	rm -f $(OBJ_DIR)/*.o
 	rm -f $(DB_DIR)/*.db
+	rm -f $(DB_DIR)/*.isam $(DB_DIR)/*.tmp
