@@ -29,6 +29,9 @@ static BF_Block *meta_block[BF_MAX_OPEN_FILES]; // pinned block 0
 static ISAM_info *meta_info[BF_MAX_OPEN_FILES]; // ISAM_info μέσα στο block 0
 static char open_name[BF_MAX_OPEN_FILES][256]; // όνομα κάθε ανοιχτού isam
 static int it_active[BF_MAX_OPEN_FILES]; // 1 αν τρέχει αναζήτηση
+static int it_op[BF_MAX_OPEN_FILES]; // operation της αναζήτησης που τρέχει
+static char it_value[BF_MAX_OPEN_FILES][25]; // value της αναζήτησης που τρέχει
+static int it_last_bid[BF_MAX_OPEN_FILES]; // τελευταίο blockID που επιστράφηκε
 int Error_Code = ISAM_OK; // κωδικός του τελευταίου σφάλματος
 
 //βοηθητικη συναρτηση που κανονικοποιει το κλειδι σε σταθερο μηκος, ωστε οι συγκρισεις να ειναι σωστες
@@ -50,6 +53,18 @@ static int get_count(char *data){
 //γράφει πόσα entries έχει το block (πρώτα 4 bytes)
 static void set_count(char *data, int c){
   memcpy(data, &c, INT_SZ);
+}
+
+/* συγκρίνει δύο κλειδιά και επιστρέφει <0, 0, >0 όπως η strcmp */
+static int compare_keys(void *a, void *b, int attrlen){
+    if (attrlen == INT_SZ){ // id ή postcode
+        int x = *(int *)a;
+        int y = *(int *)b;
+        if (x < y) return -1;
+        if (x > y) return 1;
+        return 0;
+    }
+    return strncmp((char *)a, (char *)b, attrlen); // firstname, lastname, city
 }
 
 ISAM_ErrorCode ISAM_CreateIndex(const char *fileName, const char *attrName, const int attrLen){
@@ -224,6 +239,28 @@ ISAM_ErrorCode ISAM_SortAscending(int IndexFileDesc){
 }
 
 ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, int *retBlockID){
+    int fd = IndexFileDesc;
+    if(!(fd >= 0 && fd < BF_MAX_OPEN_FILES && meta_block[fd] != NULL)){
+        Error_Code = ISAM_ERROR;
+        return ISAM_ERROR;
+    }
+    if(value == NULL || retBlockID == NULL || operation < 1 || operation > 3){ // operation 1, 2, 3
+        Error_Code = ISAM_ERROR;
+        return ISAM_ERROR;
+    }
+
+    ISAM_info *info = meta_info[fd];
+    char key[25]; // το value σε σταθερό μήκος, σαν το index
+    make_key(info, key, value);
+      // αναζήτηση αν δεν τρέχει καμία ή άλλαξε value ή operation
+    if(it_active[fd] == 0 || it_op[fd] != operation || compare_keys(it_value[fd], key, info->attrlen) != 0){
+        info->iter_block = 1; //iterator από την αρχή (1, 0)
+        info->iter_slot = 0;
+        it_op[fd] = operation;
+        memcpy(it_value[fd], key, info->attrlen);
+        it_last_bid[fd] = -1; // κανένα block
+        it_active[fd] = 1;
+    }
     return 1;
 }
 
