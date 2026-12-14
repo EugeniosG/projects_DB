@@ -29,6 +29,29 @@
  *     64,Giannis,Georgiou,10551,Athens απο input_100.txt
  */
 
+//ίδια λογική με την compare_keys του isam_file.c
+//1 αν το πεδίο domain της εγγραφής ικανοποιεί τη συνθήκη op με το value, αλλιώς 0
+int match(Record *r, int domain, int op, char *value) {
+  int cmp;
+  if (domain == 0 || domain == 3) { // id ή postcode, αριθμοί
+    int x = (domain == 0) ? r->id : r->postcode;
+    int v = atoi(value);
+    if (x < v) cmp = -1;
+    else if (x > v) cmp = 1;
+    else cmp = 0;
+  } else if (domain == 1) {
+    cmp = strcmp(r->firstname, value);
+  } else if (domain == 2) {
+    cmp = strcmp(r->lastname, value);
+  } else {
+    cmp = strcmp(r->city, value);
+  }
+
+  if (op == 1) return cmp == 0; //equal
+  if (op == 2) return cmp < 0; //less than
+  return cmp > 0; //greater tham
+}
+
 int main(int argc, char *argv[]) {
   char *input = NULL; // -i αρχείο εισόδου
   char *rel = NULL; // -r όνομα αρχείου δεδομένων
@@ -105,6 +128,37 @@ int main(int argc, char *argv[]) {
 
     fclose(in);
     ISAM_CloseIndexFile(ifd);
+    HP_CloseFile(fd); // unpin block 0
+  }
+  
+  if (value != NULL) { // -v: αναζήτηση
+    int fd;
+    int count = 0; // πλήθος εγγραφών που ικανοποιούν τη συνθήκη
+    int io = 0; // blocks που διαβάστηκαν για την αναζήτηση
+    Record r;
+    if (HP_OpenFile(datafile, &fd) != HP_OK)
+      return EXIT_FAILURE;
+
+    if (xname == NULL) { // χωρίς -x: σειριακά σε όλο το heap
+      int nblocks;
+      BF_GetBlockCounter(fd, &nblocks);
+      for (int b = 1; b < nblocks; b++) { // το block 0 είναι τα metadata
+        io++;
+        for (int pos = 0; HP_GetEntry(fd, b, pos, &r) == HP_OK; pos++) {
+          if (match(&r, domain, op, value)) {
+            count++;
+            if (!only_count)
+              printRecord(r);
+          }
+        }
+      }
+    }
+
+    // βήμα 4γ εδώ (αναζήτηση με -x)
+
+    if (only_count)
+      printf("%d\n", count); // -y: μόνο το πλήθος
+    printf(">> Total I/Os: %d\n", io);
     HP_CloseFile(fd); // unpin block 0
   }
 
