@@ -71,4 +71,5 @@ void ISAM_PrintError(
 
 void ISAM_Close();
 
+extern int ISAM_IOs; // blocks του .isam που διάβασε η αναζήτηση
 #endif

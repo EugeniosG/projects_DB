@@ -191,6 +191,7 @@ int main(int argc, char *argv[]) {
           }
         }
       }
+      io += ISAM_IOs; // + τα blocks του .isam
       free(seen);
       ISAM_CloseIndexFile(ifd);
     }

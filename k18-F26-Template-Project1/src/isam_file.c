@@ -33,6 +33,7 @@ static int it_op[BF_MAX_OPEN_FILES]; // operation της αναζήτησης π
 static char it_value[BF_MAX_OPEN_FILES][25]; // value της αναζήτησης που τρέχει
 static int it_last_bid[BF_MAX_OPEN_FILES]; // τελευταίο blockID που επιστράφηκε
 int Error_Code = ISAM_OK; // κωδικός του τελευταίου σφάλματος
+int ISAM_IOs = 0; // blocks του .isam που διάβασε η αναζήτηση
 
 //βοηθητικη συναρτηση που κανονικοποιει το κλειδι σε σταθερο μηκος, ωστε οι συγκρισεις να ειναι σωστες
 static void make_key(const ISAM_info *info, char *dst, const void *src) {
@@ -569,6 +570,7 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
             BF_Block_Init(&l2);
             for(int lb = first2; lb < first2 + num2 && !done; lb++){
                 CALL_BF(BF_GetBlock(fd, lb, l2));
+                ISAM_IOs++; // block του 2ου επιπέδου
                 char *d = BF_Block_GetData(l2);
                 int cnt = get_count(d);
                 for(int i = 0; i < cnt; i++){
@@ -593,6 +595,8 @@ ISAM_ErrorCode ISAM_GetNextEntry(int IndexFileDesc, void *value, int operation, 
 
     while(info->iter_block <= info->NumBlocks){ // από το block που σταματησε
         CALL_BF(BF_GetBlock(fd, info->iter_block, block));
+        if(info->iter_slot == 0) // πρώτη φορά σε αυτό το block, αλλιώς είναι ήδη στο buffer
+            ISAM_IOs++;
         char *data = BF_Block_GetData(block);
         int n = get_count(data); // πόσα entries στο block
 
